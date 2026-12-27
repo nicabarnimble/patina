@@ -74,6 +74,10 @@ pub fn oxidize() -> Result<()> {
     sorted_projections.sort_by(|a, b| a.0.cmp(b.0));
     let mut total_documents_embedded: usize = 0;
     for (name, config) in sorted_projections {
+        if name == "temporal" && !temporal::has_temporal_data(&db_path_str)? {
+            println!("Skipping temporal projection: no usable co-change history");
+            continue;
+        }
         println!("\n{}", "=".repeat(60));
 
         // Phase 5d: knowledge/sessions use raw E5 embeddings (no projection).
