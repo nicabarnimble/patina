@@ -224,3 +224,43 @@ mod tests {
         assert!(result.is_err());
     }
 }
+
+/// Whether the database contains enough co-change data to train a temporal projection.
+pub fn has_temporal_data(db_path: &str) -> Result<bool> {
+    let conn = Connection::open_with_flags(db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .with_context(|| format!("Failed to open database: {}", db_path))?;
+    has_temporal_data_in(&conn)
+}
+
+fn has_temporal_data_in(conn: &Connection) -> Result<bool> {
+    let exists: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'co_changes')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !exists {
+        return Ok(false);
+    }
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM co_changes WHERE count >= ? AND file_a <> file_b)",
+        [MIN_COCHANGE_COUNT],
+        |row| row.get(0),
+    )?)
+}
+
+#[cfg(test)]
+mod availability_tests {
+    use super::{has_temporal_data_in, Connection};
+
+    #[test]
+    fn missing_or_insufficient_history_is_unavailable() {
+        let conn = Connection::open_in_memory().unwrap();
+        assert!(!has_temporal_data_in(&conn).unwrap());
+        conn.execute_batch("CREATE TABLE co_changes (file_a TEXT, file_b TEXT, count INTEGER)").unwrap();
+        assert!(!has_temporal_data_in(&conn).unwrap());
+        conn.execute_batch("INSERT INTO co_changes VALUES ('a', 'b', 1), ('a', 'a', 5)").unwrap();
+        assert!(!has_temporal_data_in(&conn).unwrap());
+        conn.execute_batch("INSERT INTO co_changes VALUES ('a', 'b', 2)").unwrap();
+        assert!(has_temporal_data_in(&conn).unwrap());
+    }
+}
